@@ -788,7 +788,9 @@ void i2s_playback_task(void *arg)
 
 #endif
 
+#if !defined(PKG_USING_WAVPLAYER) || defined(BSP_USING_XiaoZhi)
         rt_audio_tx_complete(audio);
+#endif
 
         /* Wait for the ISR to activate the buffer prepared above. */
         if (!first_frame && !i2s_deinit_flag)
@@ -809,6 +811,9 @@ void i2s_playback_task(void *arg)
             }
             count++;
         }
+
+        /* Taking a frame can empty the replay queue and enqueue it in tx_mq. */
+        rt_audio_tx_complete(audio);
 #endif
     }
 }

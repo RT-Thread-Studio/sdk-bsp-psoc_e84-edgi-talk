@@ -270,18 +270,13 @@ static int ifx_uarths_putc(struct rt_serial_device *serial, char c)
     RT_ASSERT(uart != RT_NULL);
 
     uint32_t count = 0;
-    uint32_t retry = 0;
 
     while (count == 0)
     {
         count = Cy_SCB_UART_Put(uart->config->usart_x, c);
-        if (++retry > 1000000u)
-        {
-            break;
-        }
     }
 
-    return (count == 0) ? -1 : 1;
+    return (1);
 }
 
 static int ifx_uarths_getc(struct rt_serial_device *serial)
