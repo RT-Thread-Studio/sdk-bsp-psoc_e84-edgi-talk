@@ -47,6 +47,9 @@ if PLATFORM == 'gcc':
     CFLAGS = DEVICE + ' -g -Wall -pipe'
     AFLAGS = ' -c' + DEVICE + ' -x assembler-with-cpp -Wa,-mimplicit-it=thumb '
     LFLAGS = DEVICE + ' -flto -Wl,--gc-sections,-Map=rtthread.map,-cref,-u,Reset_Handler -T board/linker_scripts/link.ld'
+    LFLAGS += ' -Wl,--wrap=usb_hc_init,--wrap=usbh_video_transfer_abort_callback'
+    LFLAGS += ' -Wl,--wrap=rt_ai_image_resize_int8_layout'
+    LFLAGS += ' -Wl,--wrap=usb_dcache_clean,--wrap=usb_dcache_invalidate,--wrap=usb_dcache_flush'
 
     CPATH = ''
     LPATH = ''

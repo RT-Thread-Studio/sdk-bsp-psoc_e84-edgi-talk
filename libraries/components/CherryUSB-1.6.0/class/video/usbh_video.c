@@ -30,6 +30,7 @@ USB_NOCACHE_RAM_SECTION USB_MEM_ALIGNX uint8_t g_video_buf[USB_ALIGN_UP(128, CON
 static const char *format_type[] = { "uncompressed", "mjpeg" };
 
 static struct usbh_video g_video_class[CONFIG_USBHOST_MAX_VIDEO_CLASS];
+static uint8_t g_video_ae_priority_terminal[CONFIG_USBHOST_MAX_VIDEO_CLASS];
 static uint32_t g_devinuse = 0;
 
 static struct usbh_video *usbh_video_class_alloc(void)
@@ -40,6 +41,7 @@ static struct usbh_video *usbh_video_class_alloc(void)
         if ((g_devinuse & (1U << devno)) == 0) {
             g_devinuse |= (1U << devno);
             memset(&g_video_class[devno], 0, sizeof(struct usbh_video));
+            g_video_ae_priority_terminal[devno] = 0;
             g_video_class[devno].minor = devno;
             return &g_video_class[devno];
         }
@@ -53,6 +55,9 @@ static void usbh_video_class_free(struct usbh_video *video_class)
 
     if (devno < 32) {
         g_devinuse &= ~(1U << devno);
+    }
+    if (devno < CONFIG_USBHOST_MAX_VIDEO_CLASS) {
+        g_video_ae_priority_terminal[devno] = 0;
     }
     memset(video_class, 0, sizeof(struct usbh_video));
 }
@@ -124,6 +129,8 @@ int usbh_videostreaming_get_cur_probe(struct usbh_video *video_class)
 
 int usbh_videostreaming_set_cur_probe(struct usbh_video *video_class, uint8_t formatindex, uint8_t frameindex, uint32_t dwFrameInterval)
 {
+    video_class->probe.hintUnion.bmHint = dwFrameInterval ? 1U : 0U;
+    video_class->probe.hintUnion1.bmHint = 0U;
     video_class->probe.bFormatIndex = formatindex;
     video_class->probe.bFrameIndex = frameindex;
     video_class->probe.dwMaxPayloadTransferSize = 0;
@@ -138,6 +145,36 @@ int usbh_videostreaming_set_cur_commit(struct usbh_video *video_class, uint8_t f
     video_class->commit.bFrameIndex = frameindex;
     return usbh_video_set(video_class, VIDEO_REQUEST_SET_CUR, video_class->data_intf, 0x00, VIDEO_VS_COMMIT_CONTROL, (uint8_t *)&video_class->commit, 26);
 }
+
+#ifdef CONFIG_USBHOST_VIDEO_NEGOTIATED_ALT
+/* The PROBE reply gives the maximum bytes per service interval. Select the
+ * smallest advertised ISO IN endpoint that covers it within the host limit. */
+static uint8_t video_negotiated_alt(const struct usbh_video *video, uint8_t limit)
+{
+    const struct usbh_interface *intf = &video->hport->config.intf[video->data_intf];
+    const struct usb_endpoint_descriptor *upper = &intf->altsetting[limit].ep[0].ep_desc;
+    uint32_t required = video->commit.dwMaxPayloadTransferSize;
+    uint16_t best = USB_GET_MAXPACKETSIZE(upper->wMaxPacketSize) *
+                    (1U + USB_GET_MULT(upper->wMaxPacketSize));
+    uint8_t chosen = limit;
+    if (!required) return limit;
+    for (unsigned i = 0; i < video->num_of_intf_altsettings; ++i) {
+        const struct usbh_interface_altsetting *alt = &intf->altsetting[i];
+        const struct usb_endpoint_descriptor *ep = &alt->ep[0].ep_desc;
+        if (!alt->intf_desc.bNumEndpoints || ep->bEndpointAddress != upper->bEndpointAddress ||
+            !USB_EP_DIR_IS_IN(ep->bEndpointAddress) || ep->bInterval != upper->bInterval ||
+            USB_GET_ENDPOINT_TYPE(ep->bmAttributes) != USB_ENDPOINT_TYPE_ISOCHRONOUS)
+            continue;
+        uint16_t bytes = USB_GET_MAXPACKETSIZE(ep->wMaxPacketSize) *
+                         (1U + USB_GET_MULT(ep->wMaxPacketSize));
+        if (bytes >= required && bytes < best) {
+            chosen = (uint8_t)i;
+            best = bytes;
+        }
+    }
+    return chosen;
+}
+#endif
 
 int usbh_video_open(struct usbh_video *video_class,
                     uint8_t format_type,
@@ -246,8 +283,22 @@ int usbh_video_open(struct usbh_video *video_class,
         goto errout;
     }
 
+    /* Keep constant frame rate when the camera advertises Auto-Exposure
+     * Priority (D2 of Camera Terminal bmControls); otherwise webcams halve
+     * sensor FPS to 15 Hz in indoor light despite a 30 Hz VS commit. */
+    if (video_class->minor < CONFIG_USBHOST_MAX_VIDEO_CLASS &&
+        g_video_ae_priority_terminal[video_class->minor] != 0U) {
+        uint8_t ae_priority = 0U;
+        (void)usbh_video_set(video_class, VIDEO_REQUEST_SET_CUR, video_class->ctrl_intf,
+                             g_video_ae_priority_terminal[video_class->minor],
+                             VIDEO_CT_AE_PRIORITY_CONTROL, &ae_priority, 1U);
+    }
+
     step = 8;
     if (!video_class->is_bulk) {
+#ifdef CONFIG_USBHOST_VIDEO_NEGOTIATED_ALT
+        altsetting = video_negotiated_alt(video_class, altsetting);
+#endif
         setup->bmRequestType = USB_REQUEST_DIR_OUT | USB_REQUEST_STANDARD | USB_REQUEST_RECIPIENT_INTERFACE;
         setup->bRequest = USB_REQUEST_SET_INTERFACE;
         setup->wValue = altsetting;
@@ -419,6 +470,11 @@ static int usbh_video_ctrl_connect(struct usbh_hubport *hport, uint8_t intf)
                             video_class->bcdVDC = ((uint16_t)p[4] << 8) | (uint16_t)p[3];
                             break;
                         case VIDEO_VC_INPUT_TERMINAL_DESCRIPTOR_SUBTYPE:
+                            if (p[DESC_bLength] >= 16U &&
+                                ((((uint16_t)p[5] << 8) | (uint16_t)p[4]) == VIDEO_ITT_CAMERA) &&
+                                p[14] >= 1U && (p[15] & (1U << 2))) {
+                                g_video_ae_priority_terminal[video_class->minor] = p[3];
+                            }
                             break;
                         case VIDEO_VC_OUTPUT_TERMINAL_DESCRIPTOR_SUBTYPE:
                             break;

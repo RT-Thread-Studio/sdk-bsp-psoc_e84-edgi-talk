@@ -58,10 +58,11 @@ MEMORY
     m55_trailer : ORIGIN = 0x60D80000, LENGTH = 0x00040000
     m55_hyperram : ORIGIN = 0x64200000, LENGTH = 0x00200000
     m33_m55_shared_hyperram : ORIGIN = 0x64400000, LENGTH = 0x00C00000
-    m55_code_secondary : ORIGIN = 0x26000000, LENGTH = 0x00060000
-    m55_data_secondary : ORIGIN = 0x26060000, LENGTH = 0x00160000
+    m55_code_secondary : ORIGIN = 0x26000000, LENGTH = 0x00010000
+    m55_data_secondary : ORIGIN = 0x26010000, LENGTH = 0x00060000
+    gfx_mem : ORIGIN = 0x26070000, LENGTH = 0x00150000
     m33_m55_shared : ORIGIN = 0x261C0000, LENGTH = 0x00040000
-    gfx_mem : ORIGIN = 0x26200000, LENGTH = 0x00300000
+    rtak_model_cache : ORIGIN = 0x26200000, LENGTH = 0x00300000
     m55_allocatable_shared : ORIGIN = 0x240FF000, LENGTH = 0x00001000
 }
 
@@ -415,6 +416,17 @@ SECTIONS
       "Error: m55_data_INTERNAL region overflowed with stack. Ensure that the stack size is within the available RAM."
     )
 
+    /* Only the vendor ISO byte buffers belong here. USB host descriptors
+       and all other objects retain their original placement. */
+    .rtak_usb_rx ORIGIN(rtak_model_cache) + LENGTH(rtak_model_cache) - 0x18000 (NOLOAD) :
+    {
+        __rtak_usb_rx_start = .;
+        KEEP(*libusbh_uvc.a:usbh_uvc_stream.o(.cy_socmem_data))
+        __rtak_usb_rx_end = .;
+    } > rtak_model_cache
+    ASSERT(SIZEOF(.rtak_usb_rx) == 0 || SIZEOF(.rtak_usb_rx) == 0x18000,
+           "Unexpected vendor UVC ISO receive bank size")
+
     /* A section for SOC memory data */
     .cy_socmem_data :
     {
@@ -424,6 +436,13 @@ SECTIONS
         . = ALIGN(4);
 
     }  > m55_data_secondary AT > m55_nvm_sel
+
+    /* VG-Lite may write the camera input directly. Reserve it before the
+       allocator; models without this GPU path leave this section empty. */
+    .rtak_camera_input (NOLOAD) : ALIGN(64)
+    {
+        *(.rtak_camera_input)
+    } > m55_data_secondary
 
     /* A section for the heap memory */
     .heap(NOLOAD) :
@@ -440,11 +459,58 @@ SECTIONS
         __HeapLimit = .;
     } > m55_data_secondary
 
-    /* A section for the GPU buffer */
+    /* Display and VG-Lite own this dedicated HyperRAM window. */
+    .rtak_lcd (NOLOAD) :
+    {
+        *drv_lcd.o(.cy_gpu_buf)
+    } > m55_hyperram
+
+    /* One actual snapshot supplies the exact size including box metadata.
+       Without the YOLO application this section has zero size. */
+    .rtak_camera_spare (NOLOAD) : ALIGN(64)
+    {
+        KEEP(*(.rtak_camera_spare))
+    } > m55_hyperram
+
+    /* The generated TensorArena and the camera application's small work buffers. */
     .cy_gpu_buf(NOLOAD) :
     {
         KEEP(*(.cy_gpu_buf))
     } > gfx_mem
+
+    __rtak_camera_slot_size = SIZEOF(.rtak_camera_spare);
+    __rtak_camera_sram_room = ORIGIN(gfx_mem) + LENGTH(gfx_mem)
+                             - ALIGN(ADDR(.cy_gpu_buf) + SIZEOF(.cy_gpu_buf), 64);
+    __rtak_camera_fast_count = __rtak_camera_slot_size == 0 ? 0 :
+                               MIN(2, __rtak_camera_sram_room / MAX(1, __rtak_camera_slot_size));
+
+    .rtak_camera_internal (NOLOAD) : ALIGN(64)
+    {
+        __rtak_camera_sram_start = .;
+        . += __rtak_camera_fast_count * __rtak_camera_slot_size;
+        __rtak_camera_sram_end = .;
+    } > gfx_mem
+
+    .rtak_camera_external (NOLOAD) : ALIGN(64)
+    {
+        __rtak_camera_extra_start = .;
+        . += (2 - __rtak_camera_fast_count) * __rtak_camera_slot_size;
+    } > m55_hyperram
+
+    .rtak_uvc_qvga_pool (NOLOAD) : ALIGN(64)
+    {
+        KEEP(*(.rtak_uvc_qvga_pool))
+    } > m55_hyperram
+
+    .lcd_gpu_commands (NOLOAD) :
+    {
+        KEEP(*(.lcd_gpu_commands))
+    } > m55_code_secondary
+
+    /* Model staging uses only unused NPU-accessible SoCMEM. Boards with
+       larger models retain the XIP and HyperRAM routes. */
+    __rtak_cache_start = ORIGIN(rtak_model_cache);
+    __rtak_cache_end = SIZEOF(.rtak_usb_rx) ? __rtak_usb_rx_start : ORIGIN(rtak_model_cache) + LENGTH(rtak_model_cache);
 
     .reserved_socmem(NOLOAD) :
     {
@@ -466,7 +532,9 @@ SECTIONS
     {
     } > m55_trailer_sel
 
-    .m33_m55_shared_hyperram(NOLOAD):
+    /* drv_hyperam owns the first 8 MiB at 0x64400000 for its RT-Thread
+       heap. Keep the UVC DMA buffers outside that allocator. */
+    .m33_m55_shared_hyperram 0x64C00000 (NOLOAD):
     {
     KEEP(*(.m33_m55_shared_hyperram))
     } > m33_m55_shared_hyperram

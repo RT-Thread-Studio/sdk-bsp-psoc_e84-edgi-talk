@@ -6,7 +6,9 @@ cwd  = GetCurrentDir()
 path = [cwd]
 src  = Glob('*.c')
 
-group = DefineGroup('Applications', src, depend = [''], CPPPATH = path)
+# This board's linker assigns camera snapshots after accounting for the model arena.
+group = DefineGroup('Applications', src, depend = [''], CPPPATH = path,
+                    CPPDEFINES = ['RTAK_UVC_LINKER_SLOTS'])
 
 list = os.listdir(cwd)
 for item in list:

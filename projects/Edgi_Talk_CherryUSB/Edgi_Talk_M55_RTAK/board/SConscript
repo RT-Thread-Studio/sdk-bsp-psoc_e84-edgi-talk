@@ -61,6 +61,12 @@ CPPDEFINES = [
     "FLASH_BOOT",
     "CY_PDL_FLASH_BOOT",
 ]
+if GetDepend('RT_CHERRYUSB_HOST_VIDEO'):
+    CPPDEFINES.append('CONFIG_USBHOST_VIDEO_NEGOTIATED_ALT')
+    CPPDEFINES.append('CONFIG_USB_DBG_LEVEL=USB_DBG_WARNING')
+    if not GetDepend('RT_CHERRYUSB_HOST_BUILD_FROM_SOURCE'):
+        CPPDEFINES.append('BSP_UVC_FRAME_POOL')
+
 group = DefineGroup("Drivers", src, depend=[""], CPPPATH=path, CPPDEFINES=CPPDEFINES)
 
 list = os.listdir(cwd)
