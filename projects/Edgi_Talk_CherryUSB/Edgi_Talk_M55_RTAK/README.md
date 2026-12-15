@@ -1,115 +1,72 @@
-# Edgi_Talk_M55_RTAK RT-AK Deployment Project
+# Edgi-Talk E84 · RT-AK quick start
 
-[**中文**](./README_zh.md) | **English**
+[中文](README_zh.md)
 
-An M55 project for deploying models with RT-AK. It is a copy of `Edgi_Talk_M55_USB_UVC` and keeps the UVC camera and LCD. Differences from the original:
+This directory contains the M55 base project for **Edgi-Talk SDK 1.5.0**. It starts the USB host and blinks the LED. To run keyword recognition, follow the steps below to generate a project with **RT-AK Studio 0.8.9**. The project includes the model, the `rtak` command and 11 test files.
 
-* LCD rotation is fixed at 0 degrees (`M55_BSP_LCD_ROTATION_0`); saving RT-Thread Settings no longer switches it to 90 degrees;
-* C++ (`RT_USING_CPLUSPLUS`) and cache (`RT_USING_CACHE`) are on, selected by `RTAK_BSP` in the project `Kconfig`.
+### Import into RT-Thread Studio
 
-The linker script, drivers and application code are the same as the original project.
+1. Use RT-Thread Studio with the Python 3 Env. Install Arm GNU 13.3 and OpenOCD-Infineon 2.0.0 from SDK Manager. Use a short path without spaces.
+2. Choose **File → Import → General → Existing Projects into Workspace**. For the base project, select this directory inside the SDK and leave **Copy projects into workspace** unchecked to retain access to shared sources. You can also create an `Edgi_Talk_M55_RTAK` board project from the SDK. For model inference, select the generated board directory described below.
+3. Build Debug and download `Debug/rtthread.hex` with KitProg3. Debug symbols are in `Debug/rtthread.elf`. This project targets the M55 only. Keep the matching M33 startup firmware on the board.
 
-## Example model
+## 1. Choose a model
 
-The demo model for this project is **YOLOv8n object detection**:
+Open `rt-ak-studio.exe` and follow the first-run setup. In the [workbench](docs/studio/models.jpeg), select **从模型库选择** → **DS-CNN KWS** → **选择交付方式**. For MNIST, CIFAR-10 or VWW, quantize with the bundled calibration data first.
 
-| Item | Details |
-| --- | --- |
-| Model | Ultralytics `yolov8n.pt` pretrained weights, not retrained |
-| Classes | 80 COCO classes (person, cup, laptop, keyboard, chair, ...) |
-| Export | `yolo export model=yolov8n.pt format=onnx imgsz=192` (TFLite also works) |
-| Input | `[1, 3, 192, 192]`, RGB, letterbox resize |
-| Output | `[1, 84, 756]`: 4 normalized box coordinates + 80 class scores, no NMS (NMS runs on the board) |
-| Quantization and compilation | `rtak convert` quantizes it to full INT8 with 100–300 calibration images, then compiles it with Arm Vela |
-| Runs on | Cortex-M55 + Ethos-U55 NPU; the model is in XIP flash and the inference arena in SOCMEM |
+## 2. Generate a project
 
-See `examples/yolov8/README.md` in the RT-AK repository for exporting the model and preparing calibration data.
+① Choose **完整示例工程**. ② Select **Edgi-Talk E84**. ③ Choose the `sdk-bsp-psoc_e84-edgi-talk` root. ④ Choose an output folder outside the SDK. ⑤ Click **生成示例工程**.
 
-## Demo
+![Generate the Edgi-Talk example](docs/studio/project.svg)
 
-The USB camera image (320×240) is shown live on the LCD. Each frame is resized to 192×192 and run on the NPU; the board decodes the output, runs NMS and draws the results onto the image:
+The first export goes to `audio/kws_edgi_project_001/`. Click **打开示例工程** and import `projects/edgi_talk_e84/` as described above. For projects generated with 0.8.8, import `projects/edgi_talk_uvc_vendor/` without renaming it.
 
-* every detected object gets a colored box labeled with the class name and confidence (for example `cup 84%`);
-* the current frame rate is shown in the top-left corner of the LCD;
-* each frame is shown after its own detection finishes, so the boxes line up with the image. If an object is missed in a frame, its box is kept for up to 3 more detections to reduce flicker.
+The project includes RT-Thread and its board dependencies. Keep `.config`, `.project`, `.cproject` and `.settings/` when moving it. You can also run `scons -j6` in RT-Thread Env with Arm GNU configured. Command-line builds write their output to the project root.
 
-A photo of an office desk, with `chair`, `cup`, `laptop` and `keyboard` detected at the same time. `4.9fps 86ms` in the top-left corner means about 4.9 detections per second, with an average of 86 ms per inference (NPU inference plus decoding and NMS):
+<details>
+<summary>Already have a project?</summary>
 
-<img src="figures/yolov8-detect.jpg" style="zoom:60%;" />
+① Choose **独立运行库**. ② Select **Edgi-Talk E84**. ③ Choose an output folder. ④ Click **导出运行库**. Follow `rt_ak_lib/README.md` to integrate the files in `example/`.
 
-Once per second the serial terminal prints the frame rate and a timing breakdown, followed by each box (class, confidence ×1000, coordinates):
+![Export the Edgi-Talk library](docs/studio/library.svg)
 
-```text
-[yolov8] x.x fps, N ms/frame = prepare N + infer N + other N ms, boxes N-N
-person 873/1000 [102,40,298,371]
+</details>
+
+## 3. Test the recording
+
+Copy `sdcard/rtak` from the project or library to the card root. Check for `rtak/input/audio/kws/yes.wav`. The M55 firmware contains the model. Insert the card and run the matching example. Open KitProg3 USB-UART at 115200 8N1 and enter the commands at `msh />`.
+
+```sh
+rtak file rtak/input/audio/kws
 ```
 
-`prepare` is resizing and quantization, `infer` is NPU inference plus decoding and NMS, and `other` is LCD display and waiting for the next camera frame.
+Look for `label=Yes score=0.996094` and stage times in milliseconds. The first result is `rtak/results/audio/kws_edgi_001/yes.json`. The next run uses `kws_edgi_002/`. Image results and annotated BMP files go under `rtak/results/images/`. Check `output=` for the exact path.
 
-The deployment steps follow below.
+## Try your own files
 
-## 1. Get the project
+Each project runs one model. Check the model and `input_dir` with `rtak status`, then run `rtak file <file or directory> [-o output_directory]`. A directory run processes files with the matching extension at that level only. Changing the directory does not switch models.
 
-Either:
+The first command tests one recording. The second tests the entire folder and creates a numbered result directory under `my_results/` on the card.
 
-* RT-Thread Studio: New project → Based on board → PSOC_E84-EDGI-TALK → example `Edgi_Talk_M55_RTAK`;
-* Clone this repository, run `mklinks.bat` in this directory, then in Studio: File → Import → RT-Thread Studio Project into Workspace, and select this directory.
-
-## 2. Prepare the model and calibration images
-
-Run the commands below in PowerShell at the RT-AK repository root, in the environment where rtak is installed.
-
-1. Export YOLOv8n (ONNX, 192×192 input) and convert the box coordinates to 0..1:
-
-   ```powershell
-   python -m pip install ultralytics==8.4.194
-   yolo export model=yolov8n.pt format=onnx imgsz=192
-   python RT-AK/examples/yolov8/yolov8_onnx_boxes.py yolov8n.onnx yolov8n_rtak.onnx
-   ```
-
-2. Put 100–300 images (`.jpg`/`.png`/`.bmp`) directly in `calib_images\`; photos of the real scene taken with the camera are fine.
-
-## 3. Deploy the model
-
-Set `$bsp` to this project's directory:
-
-```powershell
-$bsp = 'C:\work\sdk-bsp-psoc_e84-edgi-talk\projects\Edgi_Talk_CherryUSB\Edgi_Talk_M55_RTAK'
-rtak convert --model yolov8n_rtak.onnx --board edgi_talk_uvc_vendor --project "$bsp" --dataset calib_images
+```sh
+rtak file rtak/input/audio/kws/yes.wav
+rtak file rtak/input/audio/kws -o my_results
 ```
 
-Exit code 0 means quantization, compilation and deployment are done.
+These paths are relative to the card root. Use `/sdcard/rtak/input/audio/kws` as an absolute path or omit the `sdcard/` prefix for a relative path. A bare filename such as `rtak file yes.wav` uses `input_dir`.
 
-## 4. Add the detection code
+| Model | SD input directory | File | Result |
+| --- | --- | --- | --- |
+| MNIST | `rtak/input/images/mnist/` | White digit on black, BMP | Digit 0–9 |
+| CIFAR-10 | `rtak/input/images/cifar10/` | Color BMP | Object class |
+| VWW | `rtak/input/images/vww/` | Color BMP | Person present or absent |
+| YOLOv8n | `rtak/input/images/yolov8n/` | Color BMP | Boxes, classes and scores |
+| DS-CNN KWS | `rtak/input/audio/kws/` | Mono WAV | English keyword |
+| ToyCar AD01 | `rtak/input/audio/toycar/` | Mono WAV | Reconstruction error |
+| Custom object detector | `rtak/input/images/<name>_<hash8>/` | Color BMP | Boxes, classes and scores |
+| Custom INT8 tensor | `rtak/input/tensors/<name>_<hash8>/` | Raw BIN | Output summary |
 
-```powershell
-Copy-Item RT-AK/examples/yolov8/yolov8_app.c, RT-AK/examples/yolov8/yolov8_app.h, RT-AK/examples/yolov8/yolov8_uvc.c "$bsp\applications\"
-```
+Use uncompressed 24-bit BMP images and 16 kHz mono PCM16 WAV recordings of at least one second. Only the first second is read. YOLOv8n also supports `rtak camera start`, `rtak camera status` and `rtak camera stop`.
 
-## 5. Build and download
-
-1. In Studio, right-click the project → Refresh;
-2. Open RT-Thread Settings and save without changing anything;
-3. Build the project;
-4. Download the M55 firmware only, then reset the board.
-
-## 6. Run detection
-
-Plug in a USB camera and run in a serial terminal (115200 8N1):
-
-```text
-msh />usbh_uvc_start 0 320 240
-msh />yolov8_start
-```
-
-The LCD shows the camera image with detection boxes, and the serial terminal prints the frame rate and timing once per second. Run `yolov8_stop` to stop.
-
-## 7. Boot order
-
-M55 is started by M33. If M55 does not run, build and download `Edgi_Talk_M33_Template` first and enable CM55 in the M33 project:
-
-```
-RT-Thread Settings -> Hardware -> select SOC Multi Core Mode -> Enable CM55 Core
-```
-
-![config](figures/config.png)
+Custom directories include the first eight characters of the INT8 model’s SHA-256 hash. Use the exact path shown by `rtak status`. For older cards, sort files into the model folders above or specify a single file by its original path. If the directory is missing or contains no matching files, the command reports an error and exits without searching the parent directory.

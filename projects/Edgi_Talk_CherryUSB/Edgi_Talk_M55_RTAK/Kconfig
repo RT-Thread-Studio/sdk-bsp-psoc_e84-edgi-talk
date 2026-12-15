@@ -23,11 +23,6 @@ config ENV_DIR
     option env="ENV_ROOT"
     default "/"
 
-config PLATFORM_DIR
-    string
-    option env="PLATFORM_DIR"
-    default "D:/workspace_work/IFX/sdk-bsp-psoc_e84-edgi-talk/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_USB_H/platform"
-
 source "$RTT_DIR/Kconfig"
 source "$PKGS_DIR/Kconfig"
 source "$RTT_DIR/../libraries/components/CherryUSB-1.6.0/Kconfig.rtt"
@@ -38,5 +33,21 @@ config RTAK_BSP
     default y
     # RT-AK needs C++ (TFLM) and the Cortex-M55 cache API (cpu_cache.c);
     # nothing in the SDK Kconfig selects RT_USING_CACHE, so a save would drop it.
+    select BSP_USING_VGLITE_RTTHREAD if BSP_USING_LCD
+    select BSP_LCD_YUY2_BLIT if BSP_USING_LCD && M55_BSP_LCD_ROTATION_0 && !BSP_USING_LVGL
     select RT_USING_CPLUSPLUS
     select RT_USING_CACHE
+
+config BSP_RTAK_GPU_PREPROCESS
+    bool "Use VG-Lite for camera model preprocessing"
+    depends on BSP_LCD_YUY2_BLIT
+    select BSP_USING_VGLITE_SHARED_CONTEXT
+    default y
+    help
+        Accelerate compatible 320x240 YUYV camera inputs to 192x192 signed
+        RGB tensors. The regular CPU preprocessor handles other inputs.
+
+config RT_AI_BUFFER_ALIGNMENT
+    int
+    default 64 if BSP_RTAK_GPU_PREPROCESS
+    default 0

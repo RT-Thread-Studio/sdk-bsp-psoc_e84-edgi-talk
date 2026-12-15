@@ -39,3 +39,14 @@ settings/
 *.uvguix*
 cconfig.h
 *.asm
+
+# RT-AK installs these files from its model and application packages.
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/.rtak/
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/rt_ai_lib/
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/rt_ai_model/
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/rt_ai_tests/
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/rtak_app.c
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/rtak_app.h
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/yolov8_app.c
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/yolov8_app.h
+/projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/applications/yolov8_uvc.c

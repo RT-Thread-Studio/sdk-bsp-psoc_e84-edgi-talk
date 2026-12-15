@@ -32,6 +32,7 @@ $ sdk-bsp-psoc_e84-edgi-talk
 │   ├── Edgi_Talk_CherryUSB
 │   │   ├── Edgi_Talk_Extend_Screen
 │   │   ├── Edgi_Talk_M33_USB_RoleSwitch
+│   │   ├── Edgi_Talk_M55_RTAK
 │   │   ├── Edgi_Talk_M55_USB_RoleSwitch
 │   │   ├── Edgi_Talk_M55_USB_UVC
 │   │   └── Edgi_Talk_USB_Deepcraft
@@ -55,6 +56,8 @@ $ sdk-bsp-psoc_e84-edgi-talk
 * `libraries`：Edgi-Talk 通用外设驱动
 * `projects`：示例工程文件夹，包含传感器、显示、音频、USB、网络等示例程序
 * `rt-thread`：RT-Thread 源码
+
+参见 [RT-AK Studio 快速上手](projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/README_zh.md)，生成 M55 模型工程、导入 RT-Thread Studio 并从 SD 卡读取文件进行推理。
 
 ## 使用方式
 

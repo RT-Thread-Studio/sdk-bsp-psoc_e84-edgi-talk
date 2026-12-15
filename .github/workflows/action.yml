@@ -41,7 +41,7 @@ jobs:
         shell: bash
         run: |
           pip install rt-thread-studio
-          python -c "from rt_thread_studio import bsp_checker;bsp_path = '.';checker = bsp_checker.BspChecker(bsp_path);checker.check();"
+          python -c "from rt_thread_studio import bsp_checker; raise SystemExit(not bsp_checker.BspChecker('.').check())"
 
   compile:
     needs: [check]

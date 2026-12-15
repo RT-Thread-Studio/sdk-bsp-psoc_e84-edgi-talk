@@ -20,6 +20,9 @@
 #include <board.h>
 #include "vg_lite.h"
 #include "vg_lite_platform.h"
+#ifdef BSP_USING_VGLITE_RTTHREAD
+#include "drv_vglite.h"
+#endif
 #ifdef PKG_USING_CPU_USAGE
     #include <cpu_usage.h>
 #endif
@@ -140,7 +143,13 @@
                                  (APP_BUFFER_COUNT)) + \
                                  ((GPU_TESSELLATION_BUFFER_SIZE) * \
                                  (APP_BUFFER_COUNT)))
+#ifdef BSP_LCD_YUY2_BLIT
+/* Blits do not require a path tessellator. Keep both GPU command buffers
+ * in SoCMEM rather than competing with the LCD scanout on HyperRAM. */
+CY_SECTION(".lcd_gpu_commands") CY_ALIGN(64) uint8_t contiguous_mem[48U * 1024U];
+#else
 CY_SECTION(".cy_gpu_buf") CY_ALIGN(__SCB_DCACHE_LINE_SIZE) uint8_t contiguous_mem[VGLITE_HEAP_SIZE] = { 0xFF };
+#endif
 volatile void *vglite_heap_base = &contiguous_mem;
 
 struct drv_lcd_device _lcd;
@@ -286,7 +295,7 @@ static void lcd_apply_runtime_gfxss_config(void)
     GFXSS_config.mipi_dsi_cfg = &GFXSS_mipi_dsi_config;
 }
 
-#if LCD_NEEDS_SCANOUT_BUFFER
+#if LCD_NEEDS_SCANOUT_BUFFER || defined(BSP_LCD_YUY2_BLIT)
 static void lcd_vglite_buffer_init(vg_lite_buffer_t *buffer, void *memory,
                                    uint32_t width, uint32_t height, uint32_t stride_pixels)
 {
@@ -301,7 +310,9 @@ static void lcd_vglite_buffer_init(vg_lite_buffer_t *buffer, void *memory,
     buffer->memory = memory;
     buffer->address = (uint32_t)(uintptr_t)memory;
 }
+#endif
 
+#if LCD_NEEDS_SCANOUT_BUFFER
 static vg_lite_error_t lcd_vglite_build_rotation_matrix(vg_lite_matrix_t *matrix,
                                                         uint32_t src_width,
                                                         uint32_t src_height)
@@ -870,40 +881,166 @@ static void dc_irq_handler(void)
 static void gpu_irq_handler(void)
 {
     rt_interrupt_enter();
+#ifdef BSP_USING_VGLITE_RTTHREAD
+    lcd_gpu_irq_record();
+    Cy_GFXSS_Clear_GPU_Interrupt(gfxbase, &lcd_gfx_context);
+    __DSB();
+#else
     Cy_GFXSS_Clear_GPU_Interrupt(gfxbase, &lcd_gfx_context);
     vg_lite_IRQHandler();
+#endif
     rt_interrupt_leave();
 }
 
-#if defined(BSP_USING_LVGL) || LCD_ROTATION_BACKEND_VGLITE
+#if defined(BSP_USING_LVGL) || LCD_ROTATION_BACKEND_VGLITE || defined(BSP_LCD_YUY2_BLIT)
 static rt_err_t lcd_vglite_init_once(void)
 {
     static rt_bool_t vglite_ready = RT_FALSE;
     vg_lite_error_t vglite_status;
-    vg_module_parameters_t vg_params;
+    vg_module_parameters_t vg_params = {0};
 
     if (vglite_ready)
     {
         return RT_EOK;
     }
+#ifdef BSP_USING_VGLITE_RTTHREAD
+    if (lcd_gpu_events_init() != RT_EOK)
+        return -RT_ERROR;
+#endif
 
     vg_params.register_mem_base = (uint32_t)GFXSS_GFXSS_GPU_GCNANO;
     vg_params.gpu_mem_base[VG_PARAMS_POS] = GPU_MEM_BASE;
     vg_params.contiguous_mem_base[VG_PARAMS_POS] = (volatile void *)vglite_heap_base;
-    vg_params.contiguous_mem_size[VG_PARAMS_POS] = VGLITE_HEAP_SIZE;
+    vg_params.contiguous_mem_size[VG_PARAMS_POS] = sizeof(contiguous_mem);
     vg_lite_init_mem(&vg_params);
 
+#ifdef BSP_LCD_YUY2_BLIT
+    vg_lite_set_command_buffer_size(8U * 1024U);
+    vglite_status = vg_lite_init(0, 0);
+#else
     vglite_status = vg_lite_init((LCD_LOGICAL_WIDTH) / 4,
                                  (LCD_LOGICAL_HEIGHT) / 4);
+#endif
     if (vglite_status != VG_LITE_SUCCESS)
     {
         LOG_E("VG-Lite init failed: %d", vglite_status);
         return -RT_ERROR;
     }
 
+#ifndef BSP_LCD_YUY2_BLIT
     LOG_I("Allocate GPU memory success\n");
+#endif
     vglite_ready = RT_TRUE;
     return RT_EOK;
+}
+#endif
+
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+/* VG-Lite has one command context. Camera rendering and preprocessing may
+ * run on different threads, and neither may change the other's commands. */
+static struct rt_mutex gpu_lock;
+static rt_bool_t gpu_lock_ready, gpu_faulted;
+
+static int init_gpu_lock(void)
+{
+    gpu_lock_ready = rt_mutex_init(&gpu_lock, "vgshare", RT_IPC_FLAG_PRIO) == RT_EOK;
+    return gpu_lock_ready ? RT_EOK : -RT_ERROR;
+}
+INIT_COMPONENT_EXPORT(init_gpu_lock);
+
+rt_err_t lcd_gpu_acquire(void)
+{
+    if (!gpu_lock_ready || rt_interrupt_get_nest() || !rt_thread_self())
+        return -RT_ERROR;
+    rt_err_t status = rt_mutex_take(&gpu_lock, RT_WAITING_FOREVER);
+    if (status != RT_EOK)
+        return status;
+    status = gpu_faulted ? -RT_ERROR : lcd_vglite_init_once();
+    if (status != RT_EOK)
+        rt_mutex_release(&gpu_lock);
+    return status;
+}
+
+void lcd_gpu_abort(void)
+{
+    /* Reset the hardware before either caller reuses its buffers. A reset
+     * does not restore the library's command context after a failed job. */
+    gpu_faulted = RT_TRUE;
+    lcd_gpu_reset();
+}
+
+void lcd_gpu_release(void)
+{
+    rt_mutex_release(&gpu_lock);
+}
+#endif
+
+#ifdef BSP_LCD_YUY2_BLIT
+/* The DSI-DPI controller continuously scans this single framebuffer. GPU
+ * completion releases the input snapshot. Vblank paces the displayed frames. */
+int lcd_present_yuyv(const void *pixels, uint16_t width, uint16_t height)
+{
+    static rt_bool_t disabled;
+    vg_lite_buffer_t src, dst;
+    vg_lite_matrix_t scale;
+    vg_lite_error_t status;
+    if (disabled || !pixels || !width || (width & 15U) || !height || ((uintptr_t)pixels & 31U))
+        return 0;
+    const uint32_t rows = LCD_LOGICAL_WIDTH * height / width;
+    if (!rows || rows > LCD_HEIGHT || (uint32_t)width * height > INT32_MAX / 2U)
+        return 0;
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+    if (lcd_gpu_acquire() != RT_EOK) return 0;
+#else
+    if (lcd_vglite_init_once() != RT_EOK) {
+        disabled = RT_TRUE;
+        return 0;
+    }
+#endif
+    if (!vg_lite_query_feature(gcFEATURE_BIT_VG_YUY2_INPUT)) {
+        disabled = RT_TRUE;
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+        lcd_gpu_release();
+#endif
+        return 0;
+    }
+    uint16_t *band = lcd_render_framebuffer() + (LCD_HEIGHT - rows) / 2U * LCD_RENDER_STRIDE;
+    const uint32_t bytes = rows * LCD_RENDER_STRIDE * sizeof(*band);
+    lcd_vglite_buffer_init(&src, (void *)pixels, width, height, width);
+    src.format = VG_LITE_YUY2;
+    src.yuv.swizzle = VG_LITE_SWIZZLE_UV;
+    src.yuv.yuv2rgb = VG_LITE_YUV601;
+    lcd_vglite_buffer_init(&dst, band, LCD_LOGICAL_WIDTH, rows, LCD_RENDER_STRIDE);
+    /* VG-Lite BGR565 puts red in bits 15:11 of a little-endian panel pixel. */
+    dst.format = VG_LITE_BGR565;
+    vg_lite_identity(&scale);
+    vg_lite_scale((float)LCD_LOGICAL_WIDTH / width, (float)rows / height, &scale);
+    lcd_dcache_clean_range(pixels, (uint32_t)width * height * 2U);
+    lcd_dcache_clean_range(band, bytes);
+    status = vg_lite_blit(&dst, &src, &scale, VG_LITE_BLEND_NONE, 0, VG_LITE_FILTER_POINT);
+    if (status == VG_LITE_SUCCESS)
+        status = vg_lite_finish();
+    if (status != VG_LITE_SUCCESS) {
+        LOG_W("YUY2 blit failed (%d), using CPU display", status);
+        /* The input slot may only be reused after the GPU has stopped. */
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+        lcd_gpu_abort();
+#else
+        lcd_gpu_reset();
+#endif
+        lcd_dcache_invalidate_range(band, bytes);
+        disabled = RT_TRUE;
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+        lcd_gpu_release();
+#endif
+        return 0;
+    }
+    lcd_dcache_invalidate_range(band, bytes);
+#ifdef BSP_USING_VGLITE_SHARED_CONTEXT
+    lcd_gpu_release();
+#endif
+    lcd_wait_present_done();
+    return 1;
 }
 #endif
 

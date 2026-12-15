@@ -14,6 +14,9 @@
 #include "usbh_uvc_stream.h"
 #include "tjpgd.h"
 #include "usbh_uvc_display_hook.h"
+#ifdef BSP_LCD_YUY2_BLIT
+#include "drv_vglite.h"
+#endif
 
 #undef  USB_DBG_TAG
 #define USB_DBG_TAG "uvc_disp"
@@ -114,8 +117,9 @@ static UVC_DTCM_SECTION int32_t g_uvc_v_to_g_lut[256];
 static UVC_DTCM_SECTION uint8_t g_uvc_mjpeg_diag_budget = 8U;
 static UVC_SHARED_SECTION uint16_t g_uvc_mjpeg_rgb565[UVC_MJPEG_MAX_PIXELS];
 static UVC_SHARED_SECTION uint8_t g_uvc_mjpeg_frame[UVC_MJPEG_MAX_FRAME_SIZE];
-/* Keep a 320x240 RGB565 draw-stage buffer in shared SoCMEM to reduce YUV conversion load. */
+#ifndef BSP_LCD_YUY2_BLIT
 static UVC_RGB565_STAGE_SECTION uint16_t g_uvc_yuyv_stage_rgb565[UVC_YUYV_STAGE_PIXELS];
+#endif
 
 #define UVC_MJPEG_STD_DHT_SIZE 420U
 
@@ -1342,6 +1346,7 @@ static UVC_ITCM_SECTION void uvc_display_yuyv(const uint8_t *src, uint32_t src_s
         return;
 
     uvc_display_prepare_yuv_lut();
+#ifndef BSP_LCD_YUY2_BLIT
     if ((src_w == UVC_YUYV_STAGE_W) && (src_h == UVC_YUYV_STAGE_H)) {
         uint16_t *dst = g_uvc_yuyv_stage_rgb565;
 
@@ -1376,6 +1381,7 @@ static UVC_ITCM_SECTION void uvc_display_yuyv(const uint8_t *src, uint32_t src_s
                            UVC_YUYV_STAGE_W, UVC_YUYV_STAGE_H);
         return;
     }
+#endif
 
     if (uvc_display_prepare_geometry(src_w, src_h) != RT_EOK) {
         return;
@@ -1491,6 +1497,12 @@ UVC_ITCM_SECTION void uvc_display_frame(struct usbh_videoframe *frame,
     }
 
     /* YUYV rendering */
+#ifdef BSP_LCD_YUY2_BLIT
+    if (!g_uvc_overlay_cb && src_w == UVC_YUYV_STAGE_W && src_h == UVC_YUYV_STAGE_H &&
+        frame->frame_size >= UVC_YUYV_STAGE_BYTES &&
+        lcd_present_yuyv(frame->frame_buf, src_w, src_h))
+        return;
+#endif
     uvc_display_yuyv(frame->frame_buf, frame->frame_size, src_w, src_h);
     uvc_display_run_overlay_callback();
 

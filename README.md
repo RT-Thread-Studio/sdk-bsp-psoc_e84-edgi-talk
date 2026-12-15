@@ -34,6 +34,7 @@ $ sdk-bsp-psoc_e84-edgi-talk
 │   ├── Edgi_Talk_CherryUSB
 │   │   ├── Edgi_Talk_Extend_Screen
 │   │   ├── Edgi_Talk_M33_USB_RoleSwitch
+│   │   ├── Edgi_Talk_M55_RTAK
 │   │   ├── Edgi_Talk_M55_USB_RoleSwitch
 │   │   ├── Edgi_Talk_M55_USB_UVC
 │   │   └── Edgi_Talk_USB_Deepcraft
@@ -57,6 +58,8 @@ $ sdk-bsp-psoc_e84-edgi-talk
 * `libraries`: Common peripheral drivers for Edgi-Talk
 * `projects`: Example applications, including sensor, display, audio, USB, and network demos
 * `rt-thread`: RT-Thread source code
+
+See the [RT-AK Studio guide](projects/Edgi_Talk_CherryUSB/Edgi_Talk_M55_RTAK/README.md) to generate an M55 model project, import it into RT-Thread Studio and run inference from the SD card.
 
 ## Usage
 

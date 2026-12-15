@@ -105,6 +105,22 @@ menu "Onboard Peripheral Drivers"
         select BSP_USING_HYPERAM
         default n
         if BSP_USING_LCD
+            # Boards select these when their GPU port supplies interrupt delivery,
+            # linker options and command memory.
+            config BSP_USING_VGLITE_RTTHREAD
+                bool
+                select RT_USING_EVENT
+
+            config BSP_LCD_YUY2_BLIT
+                bool
+                depends on M55_BSP_LCD_ROTATION_0 && !BSP_USING_LVGL
+                select BSP_USING_VGLITE_RTTHREAD
+
+            config BSP_USING_VGLITE_SHARED_CONTEXT
+                bool
+                depends on BSP_LCD_YUY2_BLIT
+                select RT_USING_MUTEX
+
             config COMPONENT_MTB_DISPLAY_tl043wvv02
                 bool "Enable MIPI LCD Screen tl043wvv02"
                 default n
